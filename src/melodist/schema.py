@@ -62,6 +62,7 @@ class MusicalContext(BaseModel):
     tempo_bpm: float = Field(gt=0.0)
     tempo_confidence: float = Field(ge=0.0, le=1.0)
     time_signature: str = "4/4"
+    tuning_cents: float = 0.0
     beats_sec: list[float] = Field(default_factory=list)
     downbeats_sec: list[float] = Field(default_factory=list)
 
@@ -106,17 +107,45 @@ class NoteEvent(BaseModel):
 
 
 class ChordEvent(BaseModel):
-    """A detected chord span aligned to seconds and bar/beat coordinates."""
+    """A detected or suggested chord span aligned to seconds and bar/beat coordinates."""
 
     symbol: str
     root: str
     quality: str
+    roman_numeral: str | None = None
+    function: str | None = None
     start_sec: float = Field(ge=0.0)
     end_sec: float = Field(ge=0.0)
     bar: int = Field(ge=1)
     beat: float = Field(ge=1.0)
     duration_beats: float = Field(gt=0.0)
     confidence: float = Field(ge=0.0, le=1.0)
+
+
+class ProgressionLoop(BaseModel):
+    """Detected core repeating chord progression pattern."""
+
+    chords: list[str] = Field(default_factory=list)
+    roman_numerals: list[str] = Field(default_factory=list)
+    repetitions: int = Field(default=1, ge=1)
+
+
+class MelodicProfile(BaseModel):
+    """Compact melodic summary (range, density, contour) for AI songwriting."""
+
+    lowest_note: str
+    highest_note: str
+    range_semitones: int = Field(ge=0)
+    notes_per_beat: float = Field(ge=0.0)
+    contour: str
+
+
+class HarmonicAnalysis(BaseModel):
+    """High-level harmonic and melodic intelligence for downstream AI composition."""
+
+    camelot_key: str
+    progression_loop: ProgressionLoop | None = None
+    melodic_profile: MelodicProfile | None = None
 
 
 class PhraseEvent(BaseModel):
@@ -139,7 +168,9 @@ class AnalysisResult(BaseModel):
     musical_context: MusicalContext
     notes: list[NoteEvent] = Field(default_factory=list)
     chords: list[ChordEvent] = Field(default_factory=list)
+    suggested_chords: list[ChordEvent] = Field(default_factory=list)
     phrases: list[PhraseEvent] = Field(default_factory=list)
+    harmony: HarmonicAnalysis | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")

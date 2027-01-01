@@ -54,11 +54,9 @@ def main(
 
 @app.command("analyze")
 def analyze_cmd(
-    audio_file: Path = typer.Argument(
+    audio_files: list[str] = typer.Argument(
         ...,
-        exists=True,
-        readable=True,
-        help="Path to audio file (.wav, .mp3, .m4a, .flac, .ogg, .webm, etc.).",
+        help="Path(s) to audio file(s) (.wav, .mp3, .m4a, .flac, .ogg, .webm), or '-' to read from stdin.",
     ),
     source: SourceMode = typer.Option(
         "auto",
@@ -92,6 +90,11 @@ def analyze_cmd(
         "-t",
         help="Optional time signature override (e.g. '4/4', '3/4').",
     ),
+    harmonize: bool = typer.Option(
+        True,
+        "--harmonize/--no-harmonize",
+        help="Suggest diatonic chord progressions for monophonic melodies.",
+    ),
     fmt: str = typer.Option(
         "leadsheet",
         "--format",
@@ -110,7 +113,7 @@ def analyze_cmd(
         help="Disable first-run ONNX model downloads (use cached model or DSP fallback).",
     ),
 ) -> None:
-    """Analyze an audio clip into Musical IR JSON, MIDI, ABC, and/or LLM Lead Sheet."""
+    """Analyze one or more audio clips (or stdin '-') into Musical IR JSON, MIDI, ABC, and/or Lead Sheet."""
     formats = [f.strip().lower() for f in fmt.split(",") if f.strip()]
     if "all" in formats:
         formats = ["json", "midi", "abc", "leadsheet"]
@@ -124,61 +127,81 @@ def analyze_cmd(
         )
         raise typer.Exit(code=2)
 
-    try:
-        result = run_analyze(
-            audio_file,
-            source=source,
-            cleanup=cleanup,
-            key=key,
-            bpm=bpm,
-            time_signature=time_signature,
-            allow_model_download=not offline,
+    if len(audio_files) > 1 and out_dir is None:
+        err_console.print(
+            "[red]Batch mode with multiple files requires --out-dir / -o.[/red]"
         )
-    except Exception as exc:
-        err_console.print(f"[red]Analysis failed:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+        raise typer.Exit(code=2)
 
-    stem = audio_file.stem
-    if out_dir is not None:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        written: list[Path] = []
-        if "json" in formats:
-            p = out_dir / f"{stem}.melodist.json"
-            result.to_json(p)
-            written.append(p)
+    for raw_target in audio_files:
+        if raw_target == "-":
+            audio_input: bytes | Path = sys.stdin.buffer.read()
+            if not audio_input:
+                err_console.print("[red]No audio bytes received on stdin.[/red]")
+                raise typer.Exit(code=1)
+            stem = "stdin"
+        else:
+            p = Path(raw_target)
+            if not p.exists():
+                err_console.print(f"[red]Audio file not found:[/red] {p}")
+                raise typer.Exit(code=2)
+            audio_input = p
+            stem = p.stem
+
+        try:
+            result = run_analyze(
+                audio_input,
+                source=source,
+                cleanup=cleanup,
+                key=key,
+                bpm=bpm,
+                time_signature=time_signature,
+                harmonize=harmonize,
+                allow_model_download=not offline,
+            )
+        except Exception as exc:
+            err_console.print(f"[red]Analysis failed ({raw_target}):[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+        if out_dir is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            written: list[Path] = []
+            if "json" in formats:
+                wp = out_dir / f"{stem}.melodist.json"
+                result.to_json(wp)
+                written.append(wp)
+            if "midi" in formats:
+                wp = out_dir / f"{stem}.mid"
+                result.to_midi(wp)
+                written.append(wp)
+            if "abc" in formats:
+                wp = out_dir / f"{stem}.abc"
+                result.to_abc(wp)
+                written.append(wp)
+            if "leadsheet" in formats:
+                wp = out_dir / f"{stem}.leadsheet.md"
+                result.to_lead_sheet(wp)
+                written.append(wp)
+            for wp in written:
+                err_console.print(f"[green]Wrote[/green] {wp}")
+            continue
+
+        # Stdout mode (single input, pipe-friendly)
         if "midi" in formats:
-            p = out_dir / f"{stem}.mid"
-            result.to_midi(p)
-            written.append(p)
-        if "abc" in formats:
-            p = out_dir / f"{stem}.abc"
-            p.write_text(result.to_abc() + "\n", encoding="utf-8")
-            written.append(p)
+            default_mid = Path(f"{stem}.mid")
+            result.to_midi(default_mid)
+            err_console.print(f"[green]Wrote MIDI[/green] {default_mid}")
+
+        text_outputs: list[str] = []
         if "leadsheet" in formats:
-            p = out_dir / f"{stem}.leadsheet.md"
-            p.write_text(result.to_lead_sheet() + "\n", encoding="utf-8")
-            written.append(p)
+            text_outputs.append(result.to_lead_sheet())
+        if "abc" in formats:
+            text_outputs.append(result.to_abc())
+        if "json" in formats:
+            text_outputs.append(result.to_json())
 
-        for p in written:
-            err_console.print(f"[green]Wrote[/green] {p}")
-        return
-
-    # Stdout mode (pipe-friendly)
-    if "midi" in formats:
-        default_mid = Path(f"{stem}.mid")
-        result.to_midi(default_mid)
-        err_console.print(f"[green]Wrote MIDI[/green] {default_mid}")
-
-    text_outputs: list[str] = []
-    if "leadsheet" in formats:
-        text_outputs.append(result.to_lead_sheet())
-    if "abc" in formats:
-        text_outputs.append(result.to_abc())
-    if "json" in formats:
-        text_outputs.append(result.to_json())
-
-    if text_outputs:
-        typer.echo("\n\n".join(text_outputs))
+        if text_outputs:
+            typer.echo("\n\n".join(text_outputs))
 
 
 @app.command("serve")

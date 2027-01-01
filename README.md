@@ -8,10 +8,10 @@
 
 Melodist turns raw human musical recordings—a hummed melody, a whistled tune, or strummed guitar/piano chords—into **clean, structured, constructive musical understanding** that music apps and LLMs can immediately build on:
 
-- **Layered Musical IR (JSON):** Key, tempo, time signature, beat grid, chord progression, phrases, and **non-destructive dual-layer notes** (preserving both raw human timing/cents deviation and constructively quantized musical intent).
-- **Standard MIDI (`.mid`):** Multi-track Type-1 MIDI with conductor tempo/key/chord markers, performance track, and cleanly voiced chord track.
-- **LLM-Ready Lead Sheet & ABC Notation:** Compact, token-efficient musical summary + valid ABC notation designed to drop directly into an AI songwriting prompt or downstream arrangement engine.
-- **100% Local & Fast on CPU:** Powered by lightweight ONNX models (**SwiftF0** + **Spotify Basic Pitch ONNX**, ~225 KB) and DSP/HMM musical post-processing. Zero GPU, zero PyTorch/TensorFlow bloat, zero cloud API keys. Runs at **20x–40x real-time** on a laptop CPU.
+- **Layered Musical IR (JSON):** Key (plus Camelot wheel), tuning deviation (`¢`), tempo, time signature, beat grid, chord progression with **Roman numerals & harmonic functions** (`vi – IV – I – V`), repeating **progression loop detection**, **diatonic HMM chord suggestions** for monophonic hums, melodic profile, and **non-destructive dual-layer notes** (preserving both raw human timing/cents deviation and constructively quantized musical intent).
+- **Standard MIDI (`.mid`):** Multi-track Type-1 MIDI with conductor tempo/key/chord markers, performance track, and beat-synchronized chord track.
+- **LLM-Ready Lead Sheet & ABC Notation:** Compact, token-efficient musical summary + valid ABC notation (with key-signature & per-bar accidental tracking) designed to drop directly into an AI songwriting prompt or downstream arrangement engine.
+- **100% Local & Fast on CPU:** Powered by lightweight ONNX models (**SwiftF0** + **Spotify Basic Pitch ONNX**, ~225 KB) and Chordino-inspired tuning/bass-chroma + Circle-of-Fifths HMM post-processing. Zero GPU, zero PyTorch/TensorFlow bloat, zero cloud API keys. Runs at **22x–40x real-time** on a laptop CPU.
 
 ---
 
@@ -35,8 +35,11 @@ melodist analyze idea.wav
 # Pipe structured Musical IR JSON directly into another tool
 melodist analyze hum.m4a --source voice --cleanup balanced --format json
 
-# Export JSON + MIDI + ABC + Lead Sheet into a folder
-melodist analyze guitar_chords.mp3 --format all --out-dir ./out
+# Pipe audio via stdin (FFmpeg-style) into JSON
+cat hum.wav | melodist analyze - --format json
+
+# Export JSON + MIDI + ABC + Lead Sheet for one or many files (batch mode)
+melodist analyze take1.mp3 take2.wav --format all --out-dir ./out
 
 # Launch the local HTTP API & interactive browser playground (mic record + piano roll + synth playback)
 melodist serve --open

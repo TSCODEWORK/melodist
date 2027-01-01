@@ -324,11 +324,15 @@ def export_lead_sheet(result: AnalysisResult, *, path: str | Path | None = None)
     """Export a compact, token-efficient LLM-ready musical lead sheet."""
     ctx = result.musical_context
     meta = result.meta
+    harmony = result.harmony
+
+    camelot_str = f" / Camelot {harmony.camelot_key}" if harmony else ""
+    tuning_str = f" | **Tuning:** {ctx.tuning_cents:+.0f}¢" if abs(ctx.tuning_cents) >= 6.0 else ""
 
     lines = [
         "# Melodist Musical Summary",
         f"- **Source:** {meta.source_detected} ({'polyphonic' if meta.is_polyphonic else 'monophonic'}, conf {meta.source_confidence:.2f})",
-        f"- **Key:** {ctx.key.label} (conf {ctx.key.confidence:.2f})",
+        f"- **Key:** {ctx.key.label}{camelot_str} (conf {ctx.key.confidence:.2f}){tuning_str}",
         f"- **Tempo:** {ctx.tempo_bpm:.1f} BPM (conf {ctx.tempo_confidence:.2f}) | **Time Signature:** {ctx.time_signature}",
         f"- **Duration:** {meta.duration_sec:.2f}s | **Cleanup:** {meta.cleanup_preset} | **Notes:** {len(result.notes)} | **Chords:** {len(result.chords)}",
     ]
@@ -337,16 +341,40 @@ def export_lead_sheet(result: AnalysisResult, *, path: str | Path | None = None)
         alts = ", ".join(f"{c.label} ({c.confidence:.2f})" for c in ctx.key.candidates[1:3])
         lines.append(f"- **Alternative Keys:** {alts}")
 
+    if harmony and harmony.melodic_profile:
+        mp = harmony.melodic_profile
+        lines.append(
+            f"- **Melodic Profile:** Range {mp.lowest_note}–{mp.highest_note} ({mp.range_semitones} st) | "
+            f"Contour: {mp.contour} | Density: {mp.notes_per_beat:.2f} notes/beat"
+        )
+
+    if harmony and harmony.progression_loop:
+        lp = harmony.progression_loop
+        loop_kind = "Detected Loop" if result.chords else "Suggested Progression"
+        ch_str = " - ".join(lp.chords)
+        rn_str = " - ".join(lp.roman_numerals)
+        rep_str = f" (×{lp.repetitions})" if lp.repetitions > 1 else ""
+        lines.append(f"- **{loop_kind}:** `{ch_str}` (`{rn_str}`){rep_str}")
+
     if meta.warnings:
         lines.append(f"- **Warnings:** {'; '.join(meta.warnings)}")
 
     if result.chords:
         lines.append("")
-        lines.append("## Chord Progression")
+        lines.append("## Chord Progression (Detected)")
         by_bar: dict[int, list[str]] = {}
         for ch in result.chords:
-            by_bar.setdefault(ch.bar, []).append(ch.symbol)
+            lbl = f"{ch.symbol}({ch.roman_numeral})" if ch.roman_numeral else ch.symbol
+            by_bar.setdefault(ch.bar, []).append(lbl)
         bar_strs = [f"Bar {b}: {' '.join(syms)}" for b, syms in sorted(by_bar.items())]
+        lines.append(" | ".join(bar_strs))
+    elif result.suggested_chords:
+        lines.append("")
+        lines.append("## Suggested Harmonization (Implied for Monophonic Melody)")
+        bar_strs = [
+            f"Bar {ch.bar}: {ch.symbol}({ch.roman_numeral})" if ch.roman_numeral else f"Bar {ch.bar}: {ch.symbol}"
+            for ch in result.suggested_chords
+        ]
         lines.append(" | ".join(bar_strs))
 
     if result.phrases:

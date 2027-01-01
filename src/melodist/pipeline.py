@@ -6,16 +6,22 @@ from typing import Protocol
 
 import numpy as np
 
-from melodist.audio import AudioInput, load_audio
+from melodist.audio import AudioInput, estimate_tuning_deviation, load_audio
 from melodist.chords import check_note_polyphony, recognize_chords
+from melodist.harmony import (
+    annotate_chords_with_roman,
+    build_harmonic_analysis,
+    suggest_chords_for_melody,
+)
 from melodist.key import estimate_key
 from melodist.pitch_instrument import extract_instrument_notes
 from melodist.pitch_voice import ExtractedNote, extract_voice_notes
 from melodist.postprocess import postprocess_notes, segment_phrases
-from melodist.rhythm import estimate_rhythm
+from melodist.rhythm import estimate_rhythm, parse_time_signature
 from melodist.router import estimate_polyphony_and_source
 from melodist.schema import (
     AnalysisResult,
+    ChordEvent,
     CleanupPreset,
     MetaInfo,
     MusicalContext,
@@ -39,6 +45,7 @@ def analyze(
     key: str | None = None,
     bpm: float | None = None,
     time_signature: str | None = None,
+    harmonize: bool = True,
     allow_model_download: bool = True,
 ) -> AnalysisResult:
     """Analyze an audio clip and return a Layered Musical IR (AnalysisResult).
@@ -48,17 +55,21 @@ def analyze(
         source: "auto" (default), "voice" (hum/whistle/sing), or "instrument" (guitar/piano).
         cleanup: "raw", "balanced" (default), or "strict" constructive quantization.
         key: Optional key hint override (e.g. "C:major", "Am", "F# minor").
-        bpm: Optional tempo hint override in BPM.
+        bpm: Optional tempo hint override in BPM (20-300).
         time_signature: Optional time signature override (e.g. "4/4", "3/4").
-        allow_model_download: Allow first-run download of Basic Pitch ONNX weights (~230 KB).
+        harmonize: Suggest diatonic chord progressions (`suggested_chords`) for monophonic melodies.
+        allow_model_download: Allow first-run download of Basic Pitch ONNX weights (~225 KB).
     """
-    # 1. Audio ingestion & preprocessing
+    # 1. Audio ingestion, preprocessing & concert-pitch tuning estimation
     loaded = load_audio(audio)
     warnings = list(loaded.warnings)
     backends: dict[str, str] = {}
+    tuning = estimate_tuning_deviation(loaded.samples, loaded.sample_rate)
 
-    # 2. Source routing & initial polyphony estimate
-    route = estimate_polyphony_and_source(loaded.samples, loaded.sample_rate, requested=source)
+    # 2. Source routing & initial polyphony estimate (tuning-compensated harmonic chroma)
+    route = estimate_polyphony_and_source(
+        loaded.samples, loaded.sample_rate, requested=source, tuning=tuning
+    )
 
     # 3. Pitch & note extraction
     if route.source_detected == "voice":
@@ -114,7 +125,7 @@ def analyze(
     backends["key"] = "krumhansl_chroma"
 
     # 6. Chord recognition (polyphonic instrument path with independent polyphony gate)
-    bpb = int(rhythm.time_signature.split("/")[0]) if "/" in rhythm.time_signature else 4
+    bpb, _ = parse_time_signature(rhythm.time_signature)
     chords = recognize_chords(
         loaded.samples,
         loaded.sample_rate,
@@ -128,8 +139,10 @@ def analyze(
         is_polyphonic_hint=is_polyphonic,
         source_detected=route.source_detected,
         precomputed_chroma=route.chroma,
+        tuning=tuning,
     )
-    backends["chords"] = "chroma_hmm" if chords else "none"
+    chords = annotate_chords_with_roman(chords, key_est.root, key_est.mode)
+    backends["chords"] = "bass_chroma_hmm" if chords else "none"
 
     # 7. Constructive musical post-processing (dual-layer raw + quantized, phrasing)
     notes = postprocess_notes(
@@ -142,10 +155,32 @@ def analyze(
         cleanup=cleanup,
         is_polyphonic=is_polyphonic,
     )
+
+    # 8. Optional diatonic HMM harmonization for monophonic melodies (kept strictly separate from `chords`)
+    suggested_chords: list[ChordEvent] = []
+    if harmonize and not chords and notes:
+        suggested_chords = suggest_chords_for_melody(
+            notes,
+            key_root=key_est.root,
+            key_mode=key_est.mode,
+            beats_per_bar=bpb,
+            tempo_bpm=rhythm.tempo_bpm,
+        )
+        backends["harmonizer"] = "diatonic_hmm"
+
     phrases = segment_phrases(
         notes,
         chords,
         beats_per_bar=bpb,
+        tempo_bpm=rhythm.tempo_bpm,
+    )
+    harmony = build_harmonic_analysis(
+        chords,
+        suggested_chords,
+        notes,
+        key_root=key_est.root,
+        key_mode=key_est.mode,
+        duration_sec=loaded.duration_sec,
         tempo_bpm=rhythm.tempo_bpm,
     )
 
@@ -169,10 +204,13 @@ def analyze(
             tempo_bpm=rhythm.tempo_bpm,
             tempo_confidence=rhythm.tempo_confidence,
             time_signature=rhythm.time_signature,
+            tuning_cents=round(tuning * 100.0, 1),
             beats_sec=rhythm.beats_sec,
             downbeats_sec=rhythm.downbeats_sec,
         ),
         notes=notes,
         chords=chords,
+        suggested_chords=suggested_chords,
         phrases=phrases,
+        harmony=harmony,
     )

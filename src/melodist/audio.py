@@ -242,24 +242,64 @@ def load_audio(
     )
 
 
+def estimate_tuning_deviation(y: np.ndarray, sr: int) -> float:
+    """Estimate global concert-pitch tuning deviation in fractions of a semitone (-0.5..+0.5).
+
+    Inspired by NNLS Chroma / Chordino: handles guitars/instruments tuned slightly off A=440 Hz.
+    """
+    if len(y) < sr // 3 or float(np.max(np.abs(y))) < 1e-5:
+        return 0.0
+    try:
+        tuning = float(librosa.estimate_tuning(y=y, sr=sr, bins_per_octave=36))
+        if not np.isfinite(tuning):
+            return 0.0
+        return float(np.clip(tuning, -0.5, 0.5))
+    except Exception:
+        return 0.0
+
+
 def safe_chroma_cqt(
     y: np.ndarray,
     sr: int,
     *,
     hop_length: int = 512,
     bins_per_octave: int = 36,
+    tuning: float | None = None,
 ) -> np.ndarray:
-    """Compute CQT chroma cleanly on any clip length without short-signal FFT warnings."""
+    """Compute tuning-aware CQT chroma cleanly on any clip length without short-signal warnings."""
     # 7-octave CQT decimates by 2^6=64; 1024*64 = 65536 samples avoids n_fft > len warnings
     min_samples = max(66000, int(3.0 * sr))
     orig_frames = 1 + len(y) // hop_length
-    if len(y) < min_samples:
-        y_in = np.pad(y, (0, min_samples - len(y)), mode="constant")
-        chroma = librosa.feature.chroma_cqt(
-            y=y_in, sr=sr, hop_length=hop_length, bins_per_octave=bins_per_octave
-        )
-        return chroma[:, :orig_frames]
-    return librosa.feature.chroma_cqt(
-        y=y, sr=sr, hop_length=hop_length, bins_per_octave=bins_per_octave
+    y_in = np.pad(y, (0, min_samples - len(y)), mode="constant") if len(y) < min_samples else y
+    chroma = librosa.feature.chroma_cqt(
+        y=y_in,
+        sr=sr,
+        hop_length=hop_length,
+        bins_per_octave=bins_per_octave,
+        tuning=tuning,
     )
+    return chroma[:, :orig_frames]
+
+
+def safe_bass_chroma_cqt(
+    y: np.ndarray,
+    sr: int,
+    *,
+    hop_length: int = 512,
+    tuning: float | None = None,
+) -> np.ndarray:
+    """Compute low-register bass chroma (C2-B3, 2 octaves) for Chordino-style root clarity."""
+    min_samples = max(66000, int(3.0 * sr))
+    orig_frames = 1 + len(y) // hop_length
+    y_in = np.pad(y, (0, min_samples - len(y)), mode="constant") if len(y) < min_samples else y
+    chroma = librosa.feature.chroma_cqt(
+        y=y_in,
+        sr=sr,
+        hop_length=hop_length,
+        fmin=float(librosa.note_to_hz("C2")),
+        n_octaves=2,
+        bins_per_octave=36,
+        tuning=tuning,
+    )
+    return chroma[:, :orig_frames]
 

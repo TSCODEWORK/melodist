@@ -350,13 +350,16 @@
       resultsCard.classList.remove("hidden");
       const ctx = res.musical_context;
       const meta = res.meta;
+      const harm = res.harmony || {};
+      const camelot = harm.camelot_key ? ` · ${harm.camelot_key}` : "";
+      const loopTxt = harm.progression_loop ? harm.progression_loop.roman_numerals.join(" - ") : "—";
       const metrics = [
         ["Source", `${meta.source_detected} (${meta.is_polyphonic ? "poly" : "mono"})`],
-        ["Key", `${ctx.key.root} ${ctx.key.mode} (${Math.round(ctx.key.confidence * 100)}%)`],
+        ["Key", `${ctx.key.root} ${ctx.key.mode}${camelot}`],
         ["Tempo", `${ctx.tempo_bpm} BPM (${ctx.time_signature})`],
+        ["Progression", loopTxt],
         ["Notes", `${res.notes.length}`],
-        ["Chords", `${res.chords.length}`],
-        ["Phrases", `${res.phrases.length}`],
+        ["Tuning", `${ctx.tuning_cents >= 0 ? "+" : ""}${ctx.tuning_cents}¢`],
       ];
       $("metricsGrid").innerHTML = metrics
         .map(([k, v]) => `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`)
@@ -365,8 +368,14 @@
       const strip = $("chordStrip");
       if (res.chords.length > 0) {
         strip.innerHTML = res.chords
-          .map((c) => `<span class="chord-pill">${c.symbol}<small>Bar ${c.bar}</small></span>`)
+          .map((c) => `<span class="chord-pill">${c.symbol}<small>${c.roman_numeral || ""} · Bar ${c.bar}</small></span>`)
           .join("");
+      } else if (res.suggested_chords && res.suggested_chords.length > 0) {
+        strip.innerHTML =
+          `<span style="font-size:0.78rem; color:var(--good); align-self:center; margin-right:4px;">Suggested chords:</span>` +
+          res.suggested_chords
+            .map((c) => `<span class="chord-pill" style="border-style:dashed;">${c.symbol}<small>${c.roman_numeral || ""} · Bar ${c.bar}</small></span>`)
+            .join("");
       } else {
         strip.innerHTML = `<span style="font-size:0.82rem; color:var(--muted);">No polyphonic chords detected (monophonic melody).</span>`;
       }

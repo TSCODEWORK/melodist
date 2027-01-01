@@ -82,6 +82,7 @@ async def analyze_endpoint(
     key: str | None = Form(None),
     bpm: float | None = Form(None),
     time_signature: str | None = Form(None),
+    harmonize: bool = Form(True),
     include_abc: bool = Form(True),
     include_lead_sheet: bool = Form(True),
 ) -> JSONResponse:
@@ -96,6 +97,7 @@ async def analyze_endpoint(
             key=key or None,
             bpm=bpm,
             time_signature=time_signature or None,
+            harmonize=harmonize,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

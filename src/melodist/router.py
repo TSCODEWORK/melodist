@@ -27,6 +27,8 @@ def estimate_polyphony_and_source(
     y: np.ndarray,
     sr: int,
     requested: SourceMode = "auto",
+    *,
+    tuning: float | None = None,
 ) -> SourceRouteResult:
     """Estimate whether audio is monophonic voice or (polyphonic) solo instrument.
 
@@ -63,7 +65,7 @@ def estimate_polyphony_and_source(
         percussive_ratio = 0.0
 
     # 3. CQT chroma active pitch-class count per frame on harmonic signal
-    chroma = safe_chroma_cqt(y_harm, sr, hop_length=hop_length)
+    chroma = safe_chroma_cqt(y_harm, sr, hop_length=hop_length, tuning=tuning)
     flatness = librosa.feature.spectral_flatness(y=y, hop_length=hop_length)[0]
     min_len = min(chroma.shape[1], len(active), len(flatness))
     # Ignore frames dominated by broadband noise (high spectral flatness)

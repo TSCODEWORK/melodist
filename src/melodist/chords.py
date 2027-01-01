@@ -7,8 +7,8 @@ from dataclasses import dataclass
 import librosa
 import numpy as np
 
-from melodist.audio import safe_chroma_cqt
-from melodist.key import PITCH_CLASS_NAMES, scale_pitch_classes
+from melodist.audio import safe_bass_chroma_cqt, safe_chroma_cqt
+from melodist.key import _NOTE_TO_PC, PITCH_CLASS_NAMES, scale_pitch_classes
 from melodist.pitch_voice import ExtractedNote
 from melodist.schema import ChordEvent, KeyMode
 
@@ -98,6 +98,35 @@ def check_note_polyphony(notes: list[ExtractedNote]) -> float:
     return float(poly_active / total_active)
 
 
+def _build_transition_bonus_matrix(templates: list[ChordTemplate]) -> np.ndarray:
+    """Build Circle-of-Fifths harmonic transition bonuses between chord states.
+
+    Inspired by orchidas/Chord-Recognition & Chordino: root motion by P5/P4 (+7/+5 semitones),
+    stepwise diatonic motion (+2/-2), or relative major/minor (+3/-3) receives a slight
+    musical transition preference over arbitrary chromatic jumps.
+    """
+    m = len(templates)
+    bonus = np.zeros((m, m), dtype=np.float64)
+    pcs = [_NOTE_TO_PC.get(t.root.upper(), -1) for t in templates]
+    for i in range(m):
+        if pcs[i] < 0:
+            continue
+        for j in range(m):
+            if i == j or pcs[j] < 0:
+                continue
+            iv = (pcs[j] - pcs[i]) % 12
+            if iv in (5, 7):  # P4 / P5 (V->I, I->IV, ii->V)
+                bonus[i, j] = 0.035
+            elif iv in (3, 4, 8, 9):  # relative / mediant / submediant (I->vi, vi->IV, IV->ii)
+                bonus[i, j] = 0.020
+            elif iv in (2, 10):  # stepwise (IV->V, bVII->I)
+                bonus[i, j] = 0.015
+    return bonus
+
+
+_TRANSITION_BONUS = _build_transition_bonus_matrix(CHORD_TEMPLATES)
+
+
 def recognize_chords(
     y: np.ndarray,
     sr: int,
@@ -112,6 +141,7 @@ def recognize_chords(
     is_polyphonic_hint: bool = True,
     source_detected: str = "instrument",
     precomputed_chroma: np.ndarray | None = None,
+    tuning: float | None = None,
 ) -> list[ChordEvent]:
     """Recognize beat-aligned chord progression via chroma + note fusion and Viterbi HMM.
 
@@ -154,11 +184,18 @@ def recognize_chords(
             y_harm = librosa.effects.harmonic(y, margin=1.5)
         except Exception:
             y_harm = y
-        chroma = safe_chroma_cqt(y_harm, sr, hop_length=hop_length, bins_per_octave=36)
+        chroma = safe_chroma_cqt(y_harm, sr, hop_length=hop_length, bins_per_octave=36, tuning=tuning)
+
+    # Chordino-style bass-register chroma (C2-B3) for sharper chord root disambiguation
+    try:
+        bass_chroma = safe_bass_chroma_cqt(y, sr, hop_length=hop_length, tuning=tuning)
+    except Exception:
+        bass_chroma = None
     chroma_times = librosa.frames_to_time(np.arange(chroma.shape[1]), sr=sr, hop_length=hop_length) + trim_offset_sec
 
     # Build beat-synchronous chroma matrix [n_steps, 12], fused with extracted notes
     beat_chroma = np.zeros((n_steps, 12), dtype=np.float64)
+    beat_bass = np.zeros((n_steps, 12), dtype=np.float64)
     beat_energy = np.zeros(n_steps, dtype=np.float64)
 
     for i in range(n_steps):
@@ -167,6 +204,11 @@ def recognize_chords(
         if np.any(mask):
             c_seg = np.mean(chroma[:, mask], axis=1)
             beat_energy[i] = float(np.linalg.norm(c_seg))
+            if bass_chroma is not None and bass_chroma.shape[1] >= len(mask):
+                b_seg = np.mean(bass_chroma[:, mask], axis=1)
+                b_norm = np.linalg.norm(b_seg)
+                if b_norm > 1e-8:
+                    beat_bass[i] = b_seg / b_norm
         else:
             c_seg = np.zeros(12, dtype=np.float64)
 
@@ -194,9 +236,15 @@ def recognize_chords(
         if norm > 1e-8:
             beat_chroma[i] = fused / norm
 
-    # Compute emission log-likelihoods for all chord templates
-    # Cosine similarity in [0, 1]
+    # Compute emission scores: full-band template match + bass-chroma root alignment
     sims = beat_chroma @ _TEMPLATE_MATRIX.T  # [n_steps, M]
+
+    # Bass root bonus: reward chords whose root matches the dominant bass-register pitch class
+    root_indices = np.array([_NOTE_TO_PC.get(t.root.upper(), -1) for t in CHORD_TEMPLATES])
+    bass_bonus = np.zeros_like(sims)
+    valid_roots = root_indices >= 0
+    if np.any(valid_roots):
+        bass_bonus[:, valid_roots] = 0.08 * beat_bass[:, root_indices[valid_roots]]
 
     # Calibrated chord quality priors:
     # - Major/minor triads get a modest baseline preference
@@ -223,7 +271,7 @@ def recognize_chords(
             if all(int(pc) in scale_pcs for pc in active_pcs):
                 key_prior[idx] = 0.04
 
-    scores = sims + quality_prior[None, :] + key_prior[None, :]
+    scores = sims + bass_bonus + quality_prior[None, :] + key_prior[None, :]
     # Silence frames favor "N"
     max_energy = float(np.max(beat_energy)) + 1e-8
     for i in range(n_steps):
@@ -234,7 +282,7 @@ def recognize_chords(
             # Penalize "N" when strong harmonic energy is present
             scores[i, 0] = 0.35
 
-    # Viterbi decoding with self-transition bias (stronger inside a bar, lighter on downbeats)
+    # Viterbi decoding with Circle-of-Fifths transition bonuses & downbeat-aware inertia
     n_states = len(CHORD_TEMPLATES)
     dp = np.full((n_steps, n_states), -1e9, dtype=np.float64)
     back = np.zeros((n_steps, n_states), dtype=np.int32)
@@ -244,18 +292,12 @@ def recognize_chords(
         is_downbeat = (i % beats_per_bar) == 0
         change_penalty = 0.12 if is_downbeat else 0.24
         prev = dp[i - 1]
-        best_prev_idx = int(np.argmax(prev))
-        best_prev_val = prev[best_prev_idx]
-
-        for s in range(n_states):
-            stay_val = prev[s]
-            switch_val = best_prev_val - change_penalty
-            if stay_val >= switch_val:
-                dp[i, s] = stay_val + scores[i, s]
-                back[i, s] = s
-            else:
-                dp[i, s] = switch_val + scores[i, s]
-                back[i, s] = best_prev_idx
+        # Vectorized transition matrix: prev[:, None] + bonus - penalty (diagonal has 0 penalty)
+        trans = prev[:, None] + _TRANSITION_BONUS - change_penalty
+        np.fill_diagonal(trans, prev)
+        best_prev = np.argmax(trans, axis=0)
+        dp[i] = trans[best_prev, np.arange(n_states)] + scores[i]
+        back[i] = best_prev
 
     path = np.zeros(n_steps, dtype=np.int32)
     path[-1] = int(np.argmax(dp[-1]))
