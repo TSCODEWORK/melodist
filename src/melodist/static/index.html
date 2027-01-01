@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Melodist — Local Musical Understanding Playground</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131823;
+      --panel-2: #1a2130;
+      --border: #263044;
+      --text: #e8eef7;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --good: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(19, 24, 35, 0.9);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; }
+    .badge {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      font-weight: 600;
+    }
+    .container { max-width: 1100px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 780px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 26px 18px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      background: rgba(255,255,255,0.01);
+    }
+    .dropzone:hover, .dropzone.drag { border-color: var(--accent); background: rgba(56, 189, 248, 0.06); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+    button {
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 9px 15px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: #06131f; border-color: var(--accent); }
+    button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+    button.recording { background: var(--danger); color: #1f0606; border-color: var(--danger); }
+
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+    label.field { display: flex; flex-direction: column; gap: 5px; font-size: 0.78rem; color: var(--muted); }
+    select, input[type="text"], input[type="number"] {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.88rem;
+    }
+
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .metric {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .metric .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    .metric .v { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+
+    .chord-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .chord-pill {
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(167, 139, 250, 0.14);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+    .chord-pill small { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 0.75rem; }
+
+    canvas#pianoRoll {
+      width: 100%;
+      height: 220px;
+      background: #090c12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+
+    .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+    .tab {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 8px 14px;
+      color: var(--muted);
+    }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    pre.codebox {
+      margin: 0;
+      background: #090c12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      overflow: auto;
+      max-height: 360px;
+      white-space: pre-wrap;
+    }
+    .status { font-size: 0.85rem; color: var(--muted); min-height: 20px; }
+    .status.err { color: var(--danger); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Melodist</span>
+      <span class="badge">LOCAL ENGINE</span>
+    </div>
+    <span style="font-size: 0.82rem; color: var(--muted);">Whisper for musical ideas — 100% offline CPU</span>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div class="grid-2">
+        <div>
+          <div id="dropzone" class="dropzone">
+            <div style="font-weight: 600; margin-bottom: 4px;">Drop an audio file or click to browse</div>
+            <div style="font-size: 0.82rem; color: var(--muted);">WAV, MP3, M4A, FLAC, OGG, WEBM (solo hum, whistle, guitar, piano)</div>
+            <input id="fileInput" type="file" accept="audio/*" class="hidden" />
+          </div>
+          <div class="btn-row">
+            <button id="recBtn">Record from Mic</button>
+            <button id="analyzeBtn" class="primary" disabled>Analyze Audio</button>
+            <span id="fileLabel" class="status">No audio loaded</span>
+          </div>
+          <audio id="origAudio" controls class="hidden" style="width:100%; margin-top:12px;"></audio>
+        </div>
+
+        <div>
+          <div style="font-weight: 600; margin-bottom: 8px;">Analysis Options</div>
+          <div class="controls">
+            <label class="field">Source
+              <select id="sourceOpt">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="voice">Voice (hum / whistle / sing)</option>
+                <option value="instrument">Instrument (guitar / piano)</option>
+              </select>
+            </label>
+            <label class="field">Cleanup Preset
+              <select id="cleanupOpt">
+                <option value="raw">Raw (no snapping)</option>
+                <option value="balanced" selected>Balanced (recommended)</option>
+                <option value="strict">Strict (grid + scale)</option>
+              </select>
+            </label>
+            <label class="field">Key Hint (optional)
+              <input id="keyOpt" type="text" placeholder="e.g. Am, C:major" />
+            </label>
+            <label class="field">BPM Hint (optional)
+              <input id="bpmOpt" type="number" min="40" max="240" step="1" placeholder="auto" />
+            </label>
+          </div>
+          <div id="statusMsg" class="status" style="margin-top: 12px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="resultsCard" class="card hidden">
+      <div class="metrics" id="metricsGrid"></div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px; flex-wrap:wrap; gap:8px;">
+        <div style="font-weight: 600;">Extracted Piano Roll &amp; Chords</div>
+        <div class="btn-row" style="margin-top:0;">
+          <button id="playSynthBtn">Play Extracted Synth</button>
+          <button id="stopSynthBtn" disabled>Stop</button>
+          <button id="dlMidiBtn">Download .mid</button>
+          <button id="dlJsonBtn">Download .json</button>
+        </div>
+      </div>
+
+      <div id="chordStrip" class="chord-strip"></div>
+      <canvas id="pianoRoll" width="1040" height="220"></canvas>
+
+      <div style="margin-top: 18px;">
+        <div class="tabs">
+          <button class="tab active" data-tab="leadsheet">LLM Lead Sheet</button>
+          <button class="tab" data-tab="abc">ABC Notation</button>
+          <button class="tab" data-tab="json">Musical IR JSON</button>
+          <button id="copyBtn" style="margin-left:auto; padding:5px 12px; font-size:0.8rem;">Copy</button>
+        </div>
+        <pre id="outputBox" class="codebox"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentBlob = null;
+    let currentFileName = "recording.webm";
+    let lastResult = null;
+    let activeTab = "leadsheet";
+    let mediaRecorder = null;
+    let recChunks = [];
+    let synthCtx = null;
+    let synthTimers = [];
+
+    const $ = (id) => document.getElementById(id);
+    const dropzone = $("dropzone");
+    const fileInput = $("fileInput");
+    const recBtn = $("recBtn");
+    const analyzeBtn = $("analyzeBtn");
+    const fileLabel = $("fileLabel");
+    const origAudio = $("origAudio");
+    const statusMsg = $("statusMsg");
+    const resultsCard = $("resultsCard");
+
+    function setAudio(blob, name) {
+      currentBlob = blob;
+      currentFileName = name;
+      fileLabel.textContent = `${name} (${(blob.size / 1024).toFixed(1)} KB)`;
+      origAudio.src = URL.createObjectURL(blob);
+      origAudio.classList.remove("hidden");
+      analyzeBtn.disabled = false;
+      statusMsg.textContent = "";
+      statusMsg.className = "status";
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => {
+      if (e.target.files[0]) setAudio(e.target.files[0], e.target.files[0].name);
+    });
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("drag");
+      if (e.dataTransfer.files[0]) setAudio(e.dataTransfer.files[0], e.dataTransfer.files[0].name);
+    });
+
+    recBtn.addEventListener("click", async () => {
+      if (mediaRecorder && mediaRecorder.state === "recording") {
+        mediaRecorder.stop();
+        recBtn.textContent = "Record from Mic";
+        recBtn.classList.remove("recording");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recChunks.push(e.data); };
+        mediaRecorder.onstop = () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+          setAudio(blob, "mic-recording.webm");
+        };
+        mediaRecorder.start();
+        recBtn.textContent = "Stop Recording";
+        recBtn.classList.add("recording");
+        statusMsg.textContent = "Recording from microphone...";
+      } catch (err) {
+        statusMsg.textContent = "Microphone access denied or unavailable: " + err.message;
+        statusMsg.className = "status err";
+      }
+    });
+
+    function buildFormData() {
+      const fd = new FormData();
+      fd.append("file", currentBlob, currentFileName);
+      fd.append("source", $("sourceOpt").value);
+      fd.append("cleanup", $("cleanupOpt").value);
+      if ($("keyOpt").value.trim()) fd.append("key", $("keyOpt").value.trim());
+      if ($("bpmOpt").value.trim()) fd.append("bpm", $("bpmOpt").value.trim());
+      return fd;
+    }
+
+    analyzeBtn.addEventListener("click", async () => {
+      if (!currentBlob) return;
+      analyzeBtn.disabled = true;
+      statusMsg.textContent = "Analyzing audio locally...";
+      statusMsg.className = "status";
+      const t0 = performance.now();
+      try {
+        const resp = await fetch("/v1/analyze", { method: "POST", body: buildFormData() });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(err.detail || resp.statusText);
+        }
+        lastResult = await resp.json();
+        const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+        statusMsg.textContent = `Done in ${elapsed}s (backends: ${Object.values(lastResult.meta.backends).join(", ")})`;
+        renderResults(lastResult);
+      } catch (err) {
+        statusMsg.textContent = "Error: " + err.message;
+        statusMsg.className = "status err";
+      } finally {
+        analyzeBtn.disabled = false;
+      }
+    });
+
+    function renderResults(res) {
+      resultsCard.classList.remove("hidden");
+      const ctx = res.musical_context;
+      const meta = res.meta;
+      const metrics = [
+        ["Source", `${meta.source_detected} (${meta.is_polyphonic ? "poly" : "mono"})`],
+        ["Key", `${ctx.key.root} ${ctx.key.mode} (${Math.round(ctx.key.confidence * 100)}%)`],
+        ["Tempo", `${ctx.tempo_bpm} BPM (${ctx.time_signature})`],
+        ["Notes", `${res.notes.length}`],
+        ["Chords", `${res.chords.length}`],
+        ["Phrases", `${res.phrases.length}`],
+      ];
+      $("metricsGrid").innerHTML = metrics
+        .map(([k, v]) => `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`)
+        .join("");
+
+      const strip = $("chordStrip");
+      if (res.chords.length > 0) {
+        strip.innerHTML = res.chords
+          .map((c) => `<span class="chord-pill">${c.symbol}<small>Bar ${c.bar}</small></span>`)
+          .join("");
+      } else {
+        strip.innerHTML = `<span style="font-size:0.82rem; color:var(--muted);">No polyphonic chords detected (monophonic melody).</span>`;
+      }
+
+      drawPianoRoll(res);
+      renderTab();
+    }
+
+    function drawPianoRoll(res) {
+      const canvas = $("pianoRoll");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+      const dur = Math.max(res.meta.duration_sec, 1.0);
+
+      // Beat grid lines
+      ctx.strokeStyle = "#1c2434";
+      ctx.lineWidth = 1;
+      for (const b of res.musical_context.beats_sec || []) {
+        const x = (b / dur) * W;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      }
+      ctx.strokeStyle = "#2d3b55";
+      for (const db of res.musical_context.downbeats_sec || []) {
+        const x = (db / dur) * W;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      }
+
+      if (!res.notes.length) {
+        ctx.fillStyle = "#8b9bb4";
+        ctx.font = "14px sans-serif";
+        ctx.fillText("No notes extracted", 20, H / 2);
+        return;
+      }
+
+      const midis = res.notes.map((n) => n.quantized.midi);
+      const minM = Math.min(...midis) - 3;
+      const maxM = Math.max(...midis) + 3;
+      const span = Math.max(12, maxM - minM);
+
+      for (const n of res.notes) {
+        const x = (n.raw.start_sec / dur) * W;
+        const w = Math.max(4, ((n.raw.end_sec - n.raw.start_sec) / dur) * W);
+        const y = H - ((n.quantized.midi - minM) / span) * (H - 20) - 10;
+        const h = Math.max(6, (H - 20) / span - 1);
+        ctx.fillStyle = n.role === "melody" ? "#38bdf8" : "#a78bfa";
+        ctx.globalAlpha = 0.35 + 0.65 * n.confidence;
+        ctx.fillRect(x, y - h / 2, w, h);
+      }
+      ctx.globalAlpha = 1.0;
+    }
+
+    function renderTab() {
+      if (!lastResult) return;
+      if (activeTab === "leadsheet") {
+        $("outputBox").textContent = lastResult.lead_sheet || "";
+      } else if (activeTab === "abc") {
+        $("outputBox").textContent = lastResult.abc || "";
+      } else {
+        const clone = { ...lastResult };
+        delete clone.abc;
+        delete clone.lead_sheet;
+        $("outputBox").textContent = JSON.stringify(clone, null, 2);
+      }
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTab = btn.dataset.tab;
+        renderTab();
+      });
+    });
+
+    $("copyBtn").addEventListener("click", async () => {
+      await navigator.clipboard.writeText($("outputBox").textContent);
+      $("copyBtn").textContent = "Copied!";
+      setTimeout(() => { $("copyBtn").textContent = "Copy"; }, 1200);
+    });
+
+    $("dlJsonBtn").addEventListener("click", () => {
+      if (!lastResult) return;
+      const blob = new Blob([JSON.stringify(lastResult, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "melodist.json";
+      a.click();
+    });
+
+    $("dlMidiBtn").addEventListener("click", async () => {
+      if (!currentBlob) return;
+      const resp = await fetch("/v1/analyze/midi", { method: "POST", body: buildFormData() });
+      if (!resp.ok) return;
+      const blob = await resp.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "melodist.mid";
+      a.click();
+    });
+
+    function stopSynth() {
+      synthTimers.forEach(clearTimeout);
+      synthTimers = [];
+      if (synthCtx) { synthCtx.close(); synthCtx = null; }
+      $("stopSynthBtn").disabled = true;
+    }
+
+    $("stopSynthBtn").addEventListener("click", stopSynth);
+    $("playSynthBtn").addEventListener("click", () => {
+      if (!lastResult || !lastResult.notes.length) return;
+      stopSynth();
+      synthCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = synthCtx.currentTime + 0.05;
+      let maxEnd = 0;
+      for (const n of lastResult.notes) {
+        const osc = synthCtx.createOscillator();
+        const gain = synthCtx.createGain();
+        const freq = 440 * Math.pow(2, (n.quantized.midi - 69) / 12);
+        osc.type = n.role === "melody" ? "triangle" : "sine";
+        osc.frequency.value = freq;
+        const t0 = now + n.raw.start_sec;
+        const t1 = now + Math.max(n.raw.end_sec, n.raw.start_sec + 0.08);
+        maxEnd = Math.max(maxEnd, n.raw.end_sec);
+        const amp = (n.role === "melody" ? 0.16 : 0.08) * (n.velocity / 100);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(amp, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t1);
+        osc.connect(gain);
+        gain.connect(synthCtx.destination);
+        osc.start(t0);
+        osc.stop(t1 + 0.02);
+      }
+      $("stopSynthBtn").disabled = false;
+      synthTimers.push(setTimeout(stopSynth, (maxEnd + 0.4) * 1000));
+    });
+  </script>
+</body>
+</html>
