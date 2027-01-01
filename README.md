@@ -184,7 +184,7 @@ docker run -p 8000:8000 melodist
 ## Development
 
 ```bash
-git clone https://github.com/svrnplanet/melodist.git
+git clone https://github.com/TSCODEWORK/melodist.git
 cd melodist
 uv venv --python 3.12
 uv pip install -e ".[all]"

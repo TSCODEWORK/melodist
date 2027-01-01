@@ -63,9 +63,9 @@ all = [
 melodist = "melodist.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/svrnplanet/melodist"
-Repository = "https://github.com/svrnplanet/melodist"
-Issues = "https://github.com/svrnplanet/melodist/issues"
+Homepage = "https://github.com/TSCODEWORK/melodist"
+Repository = "https://github.com/TSCODEWORK/melodist"
+Issues = "https://github.com/TSCODEWORK/melodist/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/melodist"]
